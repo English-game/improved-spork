@@ -1,0 +1,192 @@
+<title>DUSHANBE CITY UPLOAD</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap">
+<style>
+  /* Layout: phone-first, one centered column on black: warning, huge percentage, red bar, file ticker, small log. */
+  :root {
+    --bg: #000000;
+    --fg: #2bff6a;
+    --dim: #178a3f;
+    --warn: #ff3b3b;
+    --mono: "Share Tech Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--mono);
+    font-size: clamp(13px, 3.8vw, 18px);
+    line-height: 1.5;
+    padding-block: 16px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+  #rain { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; opacity: 0.35; }
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: 3; pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,0.18) 2px 3px);
+  }
+  #screen {
+    position: relative; z-index: 1;
+    height: 100%; min-width: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; gap: 10px;
+  }
+  .alert {
+    color: var(--warn); font-weight: bold; font-size: 1.5em; letter-spacing: 0.08em;
+    text-shadow: 0 0 12px rgba(255, 59, 59, 0.8);
+    animation: flicker 1.2s infinite;
+  }
+  .head { color: var(--warn); font-size: 1.1em; letter-spacing: 0.04em; text-wrap: balance; text-shadow: 0 0 8px rgba(255, 59, 59, 0.6); }
+  .pct {
+    font-size: clamp(4.5rem, 32vw, 9rem); line-height: 1.05;
+    color: var(--fg); text-shadow: 0 0 18px rgba(43, 255, 106, 0.65);
+    font-variant-numeric: tabular-nums;
+  }
+  .bar { width: 100%; max-width: 30rem; height: 16px; border: 1px solid var(--warn); box-sizing: border-box; }
+  #fill { height: 100%; width: 1%; background: var(--warn); box-shadow: 0 0 12px rgba(255, 59, 59, 0.8); }
+  .meta { width: 100%; max-width: 30rem; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .eta { color: var(--fg); font-variant-numeric: tabular-nums; }
+  .file { min-height: 1.5em; overflow-wrap: anywhere; color: var(--fg); }
+  .log {
+    width: 100%; max-width: 30rem; min-height: 9em; text-align: left;
+    color: var(--dim); font-size: 0.85em; overflow: hidden;
+    display: flex; flex-direction: column; justify-content: flex-end;
+  }
+  .log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note { color: var(--warn); font-weight: bold; letter-spacing: 0.05em; text-wrap: balance; }
+  @keyframes flicker { 0%, 100% { opacity: 1; } 45% { opacity: 0.55; } 50% { opacity: 1; } 70% { opacity: 0.7; } }
+  @media (prefers-reduced-motion: reduce) { .alert { animation: none; } }
+</style>
+
+<canvas id="rain" aria-hidden="true"></canvas>
+<main id="screen">
+  <div class="alert">&#9888; WARNING &#9888;</div>
+  <div class="head" id="head">YOUR DATA IS BEING UPLOADED</div>
+  <div class="pct" id="pct">1%</div>
+  <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="1"><div id="fill"></div></div>
+  <div class="meta"><span id="size"></span><span id="speed"></span></div>
+  <div class="eta" id="eta"></div>
+  <div class="file" id="file"></div>
+  <div class="log" id="log"></div>
+  <div class="note" id="note">DO NOT TURN OFF YOUR DEVICE</div>
+</main>
+
+<script>
+(function () {
+  /* Change this to make the upload slower or faster (milliseconds for 1% -> 100%). */
+  var DURATION = 180000;
+  var TOTAL_MB = 4812;
+
+  var RM = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $("rain"), ctx = canvas.getContext("2d");
+  var done = false;
+
+  function rnd(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+  function hex(n) { var s = ""; for (var i = 0; i < n; i++) s += "0123456789abcdef".charAt(Math.floor(Math.random() * 16)); return s; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, RM ? Math.min(ms, 60) : ms); }); }
+
+  /* ---------- red matrix rain ---------- */
+  var FS = 16, cols = 0, drops = [];
+  var CH = "01アイウエオカキクケコサシスセソタチツテトナニヌネノ$#%&*+=<>";
+  function sizeCanvas() {
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(innerWidth * dpr);
+    canvas.height = Math.floor(innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cols = Math.ceil(innerWidth / FS);
+    drops = [];
+    for (var i = 0; i < cols; i++) drops.push(Math.floor(Math.random() * -40));
+    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, innerWidth, innerHeight);
+  }
+  var last = 0, frames = 0;
+  function draw(t) {
+    if (RM && frames > 90) return;
+    requestAnimationFrame(draw);
+    if (t - last < 50) return;
+    last = t; frames++;
+    ctx.fillStyle = "rgba(0,0,0,0.1)";
+    ctx.fillRect(0, 0, innerWidth, innerHeight);
+    ctx.fillStyle = done ? "#2bff6a" : "#ff3b3b";
+    ctx.font = FS + "px monospace";
+    for (var i = 0; i < cols; i++) {
+      var y = drops[i] * FS;
+      if (y > 0) ctx.fillText(CH.charAt(Math.floor(Math.random() * CH.length)), i * FS, y);
+      if (y > innerHeight && Math.random() > 0.975) drops[i] = 0;
+      drops[i]++;
+    }
+  }
+  sizeCanvas();
+  addEventListener("resize", sizeCanvas);
+  requestAnimationFrame(draw);
+
+  /* ---------- fake file names and log ---------- */
+  var FILES = [
+    function () { return "photos/IMG_" + rnd(1000, 9999) + ".jpg"; },
+    function () { return "videos/VID_" + rnd(1000, 9999) + ".mp4"; },
+    function () { return "contacts.db"; },
+    function () { return "messages.db"; },
+    function () { return "saved_passwords.db"; }
+  ];
+  var LOG = [
+    function () { return "> packet 0x" + hex(8) + " -> 0x" + hex(8) + " [OK]"; },
+    function () { return "> encrypting block " + rnd(1, 4096) + "/4096"; },
+    function () { return "> handshake " + hex(12) + " verified"; },
+    function () { return "> chunk " + rnd(1, 999) + " sent (" + rnd(100, 999) + " KB)"; },
+    function () { return "> tunnel " + hex(6) + " stable"; }
+  ];
+  var logEl = $("log");
+  function logLine(text) {
+    var d = document.createElement("div");
+    d.textContent = text;
+    logEl.appendChild(d);
+    while (logEl.children.length > 7) logEl.removeChild(logEl.firstChild);
+  }
+  function mmss(sec) {
+    sec = Math.max(0, Math.round(sec));
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  /* ---------- speed ticker and log ticker ---------- */
+  setInterval(function () {
+    if (done) return;
+    $("speed").textContent = (rnd(80, 450) / 10).toFixed(1) + " MB/s";
+    logLine(LOG[rnd(0, LOG.length - 1)]());
+  }, 800);
+
+  /* ---------- the upload: 1% -> 100%, slowly ---------- */
+  async function upload() {
+    var started = Date.now();
+    var step = DURATION / 100;
+    for (var p = 1; p <= 100; p++) {
+      $("pct").textContent = p + "%";
+      $("fill").style.width = p + "%";
+      $("bar").setAttribute("aria-valuenow", String(p));
+      $("file").textContent = "> " + FILES[Math.min(Math.floor((p - 1) / 20), FILES.length - 1)]();
+      $("size").textContent = Math.round(TOTAL_MB * p / 100) + " / " + TOTAL_MB + " MB";
+      var elapsed = (Date.now() - started) / 1000;
+      var eta = p > 1 ? elapsed / (p - 1) * (100 - p) : DURATION / 1000;
+      $("eta").textContent = "ETA " + mmss(Math.min(eta, DURATION / 1000));
+      if (p === 100) break;
+      var w = step * (0.5 + Math.random());
+      if (p === 99) w += 5000;
+      await sleep(w);
+    }
+    done = true;
+    $("head").textContent = "UPLOAD COMPLETE";
+    $("speed").textContent = "0.0 MB/s";
+    $("eta").textContent = "ETA 00:00";
+    $("file").textContent = "> all files transferred";
+    $("note").textContent = "YOUR DATA IS NOW ON A REMOTE SERVER";
+    logLine("> session closed");
+  }
+
+  upload();
+})();
+</script>
